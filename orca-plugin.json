@@ -1,0 +1,70 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "quiet-hub",
+  "name": "QuietHub for Orca",
+  "version": "0.1.0",
+  "description": "High-signal sidebar hub for Orca: shows only chats you actually started, filters bot-to-bot and automation noise, keeps pinned chats static and draggable, and surfaces pending Needs you cards. (Simplified Chinese UI)",
+  "author": {
+    "name": "qq101251"
+  },
+  "repository": "https://github.com/qq101251/quiet-hub",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "settings:own" },
+    { "kind": "agent:read" },
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "quiet-hub",
+        "title": "我的中枢",
+        "icon": {
+          "path": "M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6M4 10h16M10 10v10",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
+        "entry": "panel/index.html",
+        "ui": "html",
+        "whenHidden": "keep"
+      }
+    ],
+    "commands": [
+      { "id": "open", "title": "QuietHub：打开面板" },
+      { "id": "refresh", "title": "QuietHub：立即刷新" }
+    ],
+    "events": [
+      { "on": "agent.status.changed" },
+      { "on": "workspace.changed" }
+    ],
+    "settings": [
+      {
+        "key": "pollIntervalSec",
+        "title": "后台刷新间隔（秒）",
+        "description": "静默同步角色会话与待拍板状态的轮询间隔（默认 8 秒）。",
+        "type": "integer",
+        "default": 8,
+        "minimum": 3,
+        "maximum": 60
+      },
+      {
+        "key": "themeOverride",
+        "title": "主题模式",
+        "description": "默认跟随 Orca 亮色/深色主题，也可手动锁定。",
+        "type": "string",
+        "default": "auto",
+        "enum": ["auto", "light", "dark"],
+        "enumLabels": ["跟随 Orca（推荐）", "清透亮色", "通透深色"]
+      }
+    ]
+  }
+}

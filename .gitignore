@@ -1,0 +1,14 @@
+.orca/
+node_modules/
+*.exe
+.env
+.env.*
+.secrets
+*.log
+*.tmp
+*.temp
+tmp/
+dist/
+screenshots/
+.DS_Store
+Thumbs.db

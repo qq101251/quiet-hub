@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>我的中枢</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <aside class="sidebar" id="sidebar" aria-label="我的中枢">
+      <div class="overview-bar" id="overviewBar" role="group" aria-label="总状态总览">
+        <button type="button" class="ov-chip ov-amber" data-ov="needs_you" title="展开并定位到待拍板区">
+          <span class="ov-left"><span class="ov-dot-amber"></span><span>待拍板</span></span>
+          <span class="ov-num" id="ovNeeds">0</span>
+        </button>
+        <button type="button" class="ov-chip ov-cyan" data-ov="working" aria-pressed="false" title="仅看进行中的会话">
+          <span class="ov-left"><span class="spinner ov-spinner"></span><span>进行中</span></span>
+          <span class="ov-num" id="ovWorking">0</span>
+        </button>
+        <button type="button" class="ov-chip ov-done" data-ov="done" aria-pressed="false" title="仅看已完成的会话">
+          <span class="ov-left"><span class="ov-dot-done"></span><span>已完成</span></span>
+          <span class="ov-num" id="ovDone">0</span>
+        </button>
+      </div>
+
+      <div class="toolbar">
+        <div class="search-wrap">
+          <svg
+            class="search-ico"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <circle cx="11" cy="11" r="7" />
+            <path d="M20 20l-3.5-3.5" />
+          </svg>
+          <input
+            class="search-input"
+            id="searchInput"
+            type="search"
+            placeholder="搜会话或角色..."
+            autocomplete="off"
+          />
+        </div>
+        <div class="win-tabs" id="winTabs" role="group" aria-label="时间范围">
+          <button class="win-btn active" data-win="24h" type="button">24h</button>
+          <button class="win-btn" data-win="today" type="button">今天</button>
+          <button class="win-btn" data-win="3d" type="button">3天</button>
+          <button class="win-btn" data-win="7d" type="button">7天</button>
+        </div>
+      </div>
+
+      <div class="sidebar-scroll" id="sidebarScroll">
+        <div class="state-card" id="loadingView" aria-live="polite">
+          <div class="skeleton-row"></div>
+          <div class="skeleton-row short"></div>
+          <div class="state-sub">正在同步会话与待拍板...</div>
+        </div>
+
+        <div class="state-card error-card" id="errorView" hidden role="alert">
+          <div class="error-title">未能加载会话快照</div>
+          <div class="error-msg" id="errorMsg"></div>
+          <button type="button" class="retry-btn" id="btnRetry">重新加载</button>
+        </div>
+
+        <div class="sections-wrap" id="sectionsWrap" hidden>
+          <section id="secNeeds">
+            <div class="sec-head">
+              <span class="sec-title amber">待拍板 <span class="sec-count amber" id="nyCount">0</span></span>
+              <button class="sec-action" id="btnToggleNeedsSection" type="button" aria-expanded="true">折叠</button>
+            </div>
+            <div class="ny-body" id="nyBody">
+              <div class="ny-list" id="nyList"></div>
+              <button class="ny-more-btn" id="btnNeedsMore" type="button" hidden></button>
+            </div>
+          </section>
+
+          <section id="secPinned">
+            <div class="sec-head">
+              <span class="sec-title">置顶 <span class="sec-count" id="pinCount">0</span></span>
+            </div>
+            <div class="card-surface" id="pinList"></div>
+          </section>
+
+          <section id="secBots">
+            <div class="sec-head">
+              <div class="sec-head-left">
+                <span class="sec-title">我的会话 <span class="sec-count" id="chatCount">0</span></span>
+                <button
+                  class="filter-pill"
+                  id="btnClearFilter"
+                  type="button"
+                  hidden
+                  title="点击清除当前状态筛选，恢复全部会话"
+                ></button>
+              </div>
+              <button class="sec-action" id="btnToggleAllBots" type="button">全部折叠</button>
+            </div>
+            <div class="bot-groups" id="botGroups"></div>
+            <div class="hidden-bar" id="hiddenBar" hidden>
+              <button type="button" class="hidden-restore-btn" id="btnRestoreHidden"></button>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <div class="noise-bar">
+        <span class="noise-note" id="noiseNote">已过滤 0 条机器互发与定时</span>
+        <div class="noise-right">
+          <label class="switch-label" id="noiseToggle">
+            <span>临时看全部</span>
+            <span class="switch" id="noiseSwitch" role="switch" aria-checked="false" tabindex="0"></span>
+          </label>
+          <button
+            type="button"
+            class="theme-btn"
+            id="btnTheme"
+            title="主题：跟随 Orca（点击切换）"
+            aria-label="切换主题"
+          ></button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="toast" id="toast" role="status" aria-live="polite">
+      <span id="toastMsg"></span>
+    </div>
+
+    <script type="module" src="app.ts"></script>
+  </body>
+</html>
