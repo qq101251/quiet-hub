@@ -7,6 +7,7 @@ import { assert, test } from 'orca/testing'
 import {
   REMOTE_INDEX_SCRIPT,
   clearRemoteIndexCache,
+  isValidRemoteSshHost,
   readRemoteOriginAndAvatarIndex,
   type RemoteExecResult,
   type RemoteExecutor
@@ -84,7 +85,7 @@ test('probes remote origins and avatars through SSH and caches with single-fligh
     '-o',
     'ConnectTimeout=4',
     '-o',
-    'StrictHostKeyChecking=accept-new',
+    'StrictHostKeyChecking=yes',
     'peer-a',
     'node'
   ])
@@ -239,8 +240,24 @@ test('parses remote needs-you items and distinguishes empty from unavailable', a
 
 test('rejects unsafe SSH host names without invoking the executor', async () => {
   clearRemoteIndexCache()
-  const hosts = ['', 'peer-a;rm -rf /', 'peer a', 'a'.repeat(65), '-oProxyCommand=whoami']
+  assert.equal(isValidRemoteSshHost('peer-a'), true)
+  assert.equal(isValidRemoteSshHost('peer_01.local'), true)
+  const hosts = [
+    '',
+    '   ',
+    'peer-a;rm -rf /',
+    'peer a',
+    'peer\na',
+    'peer\ta',
+    'peer|cat',
+    'peer`id`',
+    '$(whoami)',
+    'a'.repeat(65),
+    '-oProxyCommand=whoami',
+    '-peer'
+  ]
   for (const host of hosts) {
+    assert.equal(isValidRemoteSshHost(host), false, host)
     let called = false
     const result = await readRemoteOriginAndAvatarIndex(host, {
       cache: false,

@@ -8,16 +8,20 @@ import * as path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import {
+  HELPER_CACHE_DIR_NAME,
+  HELPER_DIR_NAME,
   HELPER_FILE_PREFIX,
   TabFocusBridge,
   buildCompileArgs,
   classifyTabNode,
+  cleanupCompiledHelpers,
   createTabFocusBridge,
   helperSourceHash,
   isBrowserTabName,
   isCloseButtonName,
   normalizeTabTitle,
   parseTabCandidates,
+  resolveHelperDir,
   selectMatchingTab,
   tabSignature,
   type CompileOutcome,
@@ -753,7 +757,7 @@ test('real C# helper compiles cleanly, matches TS title rules and answers ping/l
     'tab-focus-helper.cs'
   )
   if (!fs.existsSync(sourcePath)) return
-  const baseDir = path.join(process.env.LOCALAPPDATA ?? os.tmpdir(), 'quiet-hub')
+  const baseDir = path.join(os.tmpdir(), HELPER_CACHE_DIR_NAME)
   fs.mkdirSync(baseDir, { recursive: true })
   const workDir = fs.mkdtempSync(path.join(baseDir, 'selftest-'))
   try {
@@ -897,6 +901,77 @@ test('real C# helper compiles cleanly, matches TS title rules and answers ping/l
       }
     }
   } finally {
-    fs.rmSync(workDir, { recursive: true, force: true })
+    fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+test('resolveHelperDir prefers Orca plugin data/cache env dirs and avoids LOCALAPPDATA quiet-hub', () => {
+  const withCache = resolveHelperDir({
+    ORCA_PLUGIN_CACHE_DIR: 'C:\\orca-plugin-cache',
+    LOCALAPPDATA: 'C:\\Users\\demo\\AppData\\Local'
+  })
+  assert.equal(withCache, path.join('C:\\orca-plugin-cache', HELPER_DIR_NAME))
+
+  const withData = resolveHelperDir({
+    ORCA_PLUGIN_DATA_DIR: 'C:\\orca-plugin-data',
+    LOCALAPPDATA: 'C:\\Users\\demo\\AppData\\Local'
+  })
+  assert.equal(withData, path.join('C:\\orca-plugin-data', HELPER_DIR_NAME))
+
+  const fallback = resolveHelperDir({
+    LOCALAPPDATA: 'C:\\Users\\demo\\AppData\\Local'
+  })
+  assert.equal(fallback, path.join(os.tmpdir(), HELPER_CACHE_DIR_NAME))
+  assert.equal(fallback.toLowerCase().includes(path.join('AppData', 'Local', 'quiet-hub').toLowerCase()), false)
+})
+
+test('disableAndCleanup stops running helper and removes compiled executables in current and legacy dirs', async () => {
+  const workspace = tempWorkspace()
+  const legacyBase = fs.mkdtempSync(path.join(os.tmpdir(), 'my-hub-legacy-localappdata-'))
+  try {
+    const legacyDir = path.join(legacyBase, HELPER_DIR_NAME)
+    fs.mkdirSync(legacyDir, { recursive: true })
+    const legacyExe = path.join(legacyDir, `${HELPER_FILE_PREFIX}abcdef012345.exe`)
+    const unrelatedLegacy = path.join(legacyDir, 'keep-me.txt')
+    fs.writeFileSync(legacyExe, 'legacy-exe', 'utf8')
+    fs.writeFileSync(unrelatedLegacy, 'keep', 'utf8')
+
+    const compiler = makeFakeCompiler()
+    const fake = makeFakeSpawn(() => (line, child) => {
+      if (line.action === 'ping') child.respond({ id: line.id, ok: true, pong: true })
+    })
+    const bridge = makeBridge(workspace, fake.spawnFn, {
+      env: { LOCALAPPDATA: legacyBase, SystemRoot: 'C:\\Windows' },
+      runCompiler: compiler.runCompiler
+    })
+    const unrelatedCurrent = path.join(workspace.helperDir, 'notes.txt')
+    fs.writeFileSync(unrelatedCurrent, 'keep', 'utf8')
+
+    assert.equal(await bridge.ping(), true)
+    assert.equal(compiler.calls.length, 1)
+    assert.equal(fake.children.length, 1)
+    const exeName = `${HELPER_FILE_PREFIX}${helperSourceHash(NOW_SOURCE)}.exe`
+    const compiledExe = path.join(workspace.helperDir, exeName)
+    assert.equal(fs.existsSync(compiledExe), true)
+
+    await bridge.disableAndCleanup()
+    assert.equal(fake.children[0].killed, true)
+    assert.equal(fs.existsSync(compiledExe), false)
+    assert.equal(fs.existsSync(legacyExe), false)
+    assert.equal(fs.existsSync(unrelatedCurrent), true)
+    assert.equal(fs.existsSync(unrelatedLegacy), true)
+    assert.equal(await bridge.ping(), false)
+    assert.equal(compiler.calls.length, 1)
+
+    assert.equal(
+      cleanupCompiledHelpers({
+        env: { LOCALAPPDATA: legacyBase },
+        helperDir: path.join(workspace.root, 'non-existent-dir')
+      }),
+      0
+    )
+  } finally {
+    workspace.cleanup()
+    fs.rmSync(legacyBase, { recursive: true, force: true })
   }
 })

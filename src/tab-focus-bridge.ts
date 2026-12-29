@@ -7,6 +7,7 @@ import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const HELPER_DIR_NAME = 'quiet-hub'
+export const HELPER_CACHE_DIR_NAME = 'orca-quiet-hub-cache'
 export const HELPER_FILE_PREFIX = 'tab-focus-helper-'
 export const HELPER_SOURCE_RELATIVE = path.join('native', 'tab-focus-helper.cs')
 export const HELPER_HASH_LENGTH = 12
@@ -85,6 +86,7 @@ export interface TabFocusBridgeLike {
   listTabs(timeoutMs?: number): Promise<TabListResult | null>
   focusTab(request: FocusTabRequest): Promise<FocusTabResult | null>
   dispose(): void
+  disableAndCleanup?(): Promise<void> | void
 }
 
 export interface HelperSpawnOptions {
@@ -367,10 +369,67 @@ export function resolveHelperSourcePath(env: NodeJS.ProcessEnv = process.env): s
   return path.resolve(here, '..', HELPER_SOURCE_RELATIVE)
 }
 
-export function resolveHelperDir(env: NodeJS.ProcessEnv = process.env): string {
+export function resolveLegacyHelperDir(env: NodeJS.ProcessEnv = process.env): string | null {
   const local = typeof env.LOCALAPPDATA === 'string' ? env.LOCALAPPDATA.trim() : ''
-  if (local) return path.join(local, HELPER_DIR_NAME)
-  return path.join(os.tmpdir(), HELPER_DIR_NAME)
+  if (!local) return null
+  return path.join(local, HELPER_DIR_NAME)
+}
+
+export function resolveHelperDir(env: NodeJS.ProcessEnv = process.env): string {
+  for (const key of ['ORCA_PLUGIN_CACHE_DIR', 'ORCA_PLUGIN_DATA_DIR', 'ORCA_PLUGIN_STORAGE_DIR'] as const) {
+    const pluginDir = typeof env[key] === 'string' ? env[key]!.trim() : ''
+    if (pluginDir) return path.join(pluginDir, HELPER_DIR_NAME)
+  }
+  return path.join(os.tmpdir(), HELPER_CACHE_DIR_NAME)
+}
+
+const HELPER_BINARY_PATTERN = new RegExp(
+  `^${HELPER_FILE_PREFIX}[0-9a-f]{${HELPER_HASH_LENGTH}}\\.exe(?:\\.\\d+\\.tmp)?$`,
+  'i'
+)
+
+export function cleanupHelperBinariesInDir(
+  dir: string,
+  log?: (message: string) => void
+): number {
+  if (!dir) return 0
+  let names: string[]
+  try {
+    names = fs.readdirSync(dir)
+  } catch {
+    return 0
+  }
+  let removed = 0
+  for (const name of names) {
+    if (!HELPER_BINARY_PATTERN.test(name)) continue
+    try {
+      fs.rmSync(path.join(dir, name), { force: true })
+      removed += 1
+    } catch (error) {
+      log?.(
+        `my-hub tab helper cleanup failed (${name}): ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+  }
+  return removed
+}
+
+export function cleanupCompiledHelpers(options: {
+  env?: NodeJS.ProcessEnv
+  helperDir?: string
+  includeLegacyDir?: boolean
+  log?: (message: string) => void
+} = {}): number {
+  const env = options.env ?? process.env
+  const targetDir = options.helperDir ?? resolveHelperDir(env)
+  let removed = cleanupHelperBinariesInDir(targetDir, options.log)
+  if (options.includeLegacyDir !== false) {
+    const legacyDir = resolveLegacyHelperDir(env)
+    if (legacyDir && path.resolve(legacyDir).toLowerCase() !== path.resolve(targetDir).toLowerCase()) {
+      removed += cleanupHelperBinariesInDir(legacyDir, options.log)
+    }
+  }
+  return removed
 }
 
 export function resolveCscPath(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -559,6 +618,13 @@ export class TabFocusBridge implements TabFocusBridgeLike {
       windowsHide: true,
       timeoutMs: COMPILE_TIMEOUT_MS
     })
+    if (this.disposed) {
+      try {
+        fs.rmSync(tempPath, { force: true })
+      } catch {
+      }
+      return null
+    }
     if (!outcome.ok) {
       try {
         fs.rmSync(tempPath, { force: true })
@@ -863,6 +929,37 @@ export class TabFocusBridge implements TabFocusBridgeLike {
       }
     }, 500)
     killTimer.unref?.()
+  }
+
+  async disableAndCleanup(): Promise<void> {
+    const child = this.child
+    this.dispose()
+    this.helperPath = null
+    if (child && child.exitCode === null) {
+      const exited = new Promise<void>((resolve) => {
+        let done = false
+        const finish = (): void => {
+          if (done) return
+          done = true
+          resolve()
+        }
+        try {
+          child.once('exit', finish)
+          child.once('close', finish)
+          child.kill()
+        } catch {
+          finish()
+        }
+        const timer = setTimeout(finish, 300)
+        timer.unref?.()
+      })
+      await exited
+    }
+    cleanupCompiledHelpers({
+      env: this.env,
+      helperDir: this.helperDir,
+      log: this.log
+    })
   }
 }
 
