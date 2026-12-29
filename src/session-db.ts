@@ -16,6 +16,7 @@ import type {
   NeedsYouOption
 } from './protocol.ts'
 import {
+  isValidRemoteSshHost,
   readRemoteOriginAndAvatarIndex,
   REMOTE_SSH_TIMEOUT_MS,
   type ReadRemoteIndexOptions,
@@ -1042,6 +1043,7 @@ export type RemoteIndexReader = (
 export interface RemoteLoadContext {
   environment: string
   bots: readonly BotListRow[]
+  sshEnabled?: boolean
   sshHost?: string
 }
 
@@ -1122,17 +1124,17 @@ export class HubDataLoader {
         .map((row) => (typeof row?.name === 'string' ? row.name.trim() : ''))
         .filter((name) => Boolean(name))
     )
-    const sshHost =
-      typeof remote.sshHost === 'string' && remote.sshHost.trim()
-        ? remote.sshHost.trim()
-        : remote.environment.toLowerCase()
+    const rawSshHost = typeof remote.sshHost === 'string' ? remote.sshHost.trim() : ''
+    const sshOptIn = remote.sshEnabled === true
     const lanClientConfig =
       this.options.lanClientConfig && this.options.lanClientConfig.mode === 'client'
         ? this.options.lanClientConfig
         : null
     const reader = this.options.remoteIndexReader ?? readRemoteOriginAndAvatarIndex
-    let fetched: RemoteIndexResult
+    let fetched: RemoteIndexResult | null = null
+    let remoteProbeAttempted = false
     if (lanClientConfig) {
+      remoteProbeAttempted = true
       try {
         fetched = await readRemoteLanIndex(lanClientConfig, {
           now: () => now,
@@ -1147,26 +1149,37 @@ export class HubDataLoader {
           fetchedAt: now
         }
       }
-    } else {
-      try {
-        fetched = await reader(sshHost, {
-          now: () => now,
-          timeoutMs: REMOTE_SSH_TIMEOUT_MS
-        })
-      } catch (error) {
-        fetched = {
-          ok: false,
-          code: 'ssh_failed',
-          error: error instanceof Error ? error.message : String(error),
-          fetchedAt: now
+    } else if (sshOptIn) {
+      if (!rawSshHost) {
+        this.lastGoodRemote = null
+        warnings.push('已开启 SSH 探测但未填写主机名，当前使用基础列表模式')
+      } else if (!isValidRemoteSshHost(rawSshHost)) {
+        this.lastGoodRemote = null
+        warnings.push('SSH 远程主机名无效，当前使用基础列表模式')
+      } else {
+        remoteProbeAttempted = true
+        try {
+          fetched = await reader(rawSshHost, {
+            now: () => now,
+            timeoutMs: REMOTE_SSH_TIMEOUT_MS
+          })
+        } catch (error) {
+          fetched = {
+            ok: false,
+            code: 'ssh_failed',
+            error: error instanceof Error ? error.message : String(error),
+            fetchedAt: now
+          }
         }
       }
+    } else {
+      this.lastGoodRemote = null
     }
 
-    let index: RemoteIndexSuccess | null = fetched.ok ? fetched : null
+    let index: RemoteIndexSuccess | null = fetched && fetched.ok ? fetched : null
     if (index) {
       this.lastGoodRemote = { env: remote.environment, at: now, index }
-    } else {
+    } else if (remoteProbeAttempted) {
       const lastGood = this.lastGoodRemote
       if (
         lastGood &&
@@ -1269,7 +1282,9 @@ export class HubDataLoader {
     }
 
     const bots = buildRemoteBots(botRows, {})
-    warnings.push('远程来源分类暂不可用，已切基础列表模式')
+    if (remoteProbeAttempted) {
+      warnings.push('远程来源分类暂不可用，已切基础列表模式')
+    }
     let chats: ScannedChat[] = []
     let scannedCount = 0
     try {

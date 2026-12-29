@@ -808,7 +808,7 @@ test('loads paired remote chats from the SSH origin index with environment-aware
     cli,
     now,
     pinnedIds: [],
-    remote: { environment: 'PeerA', bots: remoteBots }
+    remote: { environment: 'PeerA', bots: remoteBots, sshEnabled: true, sshHost: 'peera' }
   })
   assert.equal(base.sourceMode, 'sqlite+cli')
   assert.deepEqual(
@@ -886,7 +886,7 @@ test('uses remote needs-you items directly and skips CLI lookup, including zero 
     cli,
     now,
     pendingAnswered: { '7': now + 5000 },
-    remote: { environment: 'PeerA', bots: remoteBots }
+    remote: { environment: 'PeerA', bots: remoteBots, sshEnabled: true, sshHost: 'peera' }
   })
   assert.equal(withPending.sourceMode, 'sqlite+cli')
   assert.equal(withPending.needsYouItems.length, 1)
@@ -902,7 +902,7 @@ test('uses remote needs-you items directly and skips CLI lookup, including zero 
     cli,
     now,
     pendingAnswered: { '7': now - 1 },
-    remote: { environment: 'PeerA', bots: remoteBots }
+    remote: { environment: 'PeerA', bots: remoteBots, sshEnabled: true, sshHost: 'peera' }
   })
   assert.equal(expired.needsYouItems[0].pendingAnswered, undefined)
   assert.deepEqual(calls, [])
@@ -910,7 +910,7 @@ test('uses remote needs-you items directly and skips CLI lookup, including zero 
   const zeroItems = await makeLoader([]).loadBase({
     cli,
     now,
-    remote: { environment: 'PeerA', bots: remoteBots }
+    remote: { environment: 'PeerA', bots: remoteBots, sshEnabled: true, sshHost: 'peera' }
   })
   assert.equal(zeroItems.sourceMode, 'sqlite+cli')
   assert.deepEqual(zeroItems.needsYouItems, [])
@@ -966,7 +966,9 @@ test('degrades paired mode to environment-aware CLI lists when the remote index 
     now,
     remote: {
       environment: 'PeerA',
-      bots: [{ id: 'bot-alpha-id', name: 'Alpha', server: { on: 'PeerA' } }]
+      bots: [{ id: 'bot-alpha-id', name: 'Alpha', server: { on: 'PeerA' } }],
+      sshEnabled: true,
+      sshHost: 'peera'
     }
   })
   assert.equal(base.sourceMode, 'cli-fallback')
@@ -1046,7 +1048,7 @@ test('keeps the last healthy remote index across transient failures and warns on
   const healthy = await loader.loadBase({
     cli,
     now,
-    remote: { environment: 'PeerA', bots: remoteBots }
+    remote: { environment: 'PeerA', bots: remoteBots, sshEnabled: true, sshHost: 'peera' }
   })
   assert.equal(healthy.sourceMode, 'sqlite+cli')
   assert.deepEqual(
@@ -1059,7 +1061,7 @@ test('keeps the last healthy remote index across transient failures and warns on
   const revalidating = await loader.loadBase({
     cli,
     now: now + 20_000,
-    remote: { environment: 'PeerA', bots: remoteBots }
+    remote: { environment: 'PeerA', bots: remoteBots, sshEnabled: true, sshHost: 'peera' }
   })
   assert.equal(revalidating.sourceMode, 'sqlite+cli')
   assert.deepEqual(
@@ -1072,7 +1074,7 @@ test('keeps the last healthy remote index across transient failures and warns on
   const stale = await loader.loadBase({
     cli,
     now: now + 31_000,
-    remote: { environment: 'PeerA', bots: remoteBots }
+    remote: { environment: 'PeerA', bots: remoteBots, sshEnabled: true, sshHost: 'peera' }
   })
   assert.equal(stale.sourceMode, 'sqlite+cli')
   assert.deepEqual(
@@ -1085,7 +1087,7 @@ test('keeps the last healthy remote index across transient failures and warns on
   const otherEnvironment = await loader.loadBase({
     cli,
     now: now + 35_000,
-    remote: { environment: 'PeerB', bots: remoteBots }
+    remote: { environment: 'PeerB', bots: remoteBots, sshEnabled: true, sshHost: 'peerb' }
   })
   assert.equal(otherEnvironment.sourceMode, 'cli-fallback')
   assert.equal(
@@ -1096,12 +1098,103 @@ test('keeps the last healthy remote index across transient failures and warns on
   const expired = await loader.loadBase({
     cli,
     now: now + REMOTE_LAST_GOOD_GRACE_MS + 1,
-    remote: { environment: 'PeerA', bots: remoteBots }
+    remote: { environment: 'PeerA', bots: remoteBots, sshEnabled: true, sshHost: 'peera' }
   })
   assert.equal(expired.sourceMode, 'cli-fallback')
   assert.deepEqual(
     expired.chats.map((chat) => chat.id),
     ['cli-chat-1']
+  )
+})
+
+test('paired mode skips SSH probing by default and immediately falls back to CLI when disabled or host is invalid', async () => {
+  const now = 120_000
+  const remoteBots: BotListRow[] = [{ id: 'bot-alpha-id', name: 'Alpha', server: { on: 'PeerA' } }]
+  const { cli } = makeCliFallbackStub(now)
+  let sshCalls = 0
+  const loader = new HubDataLoader({
+    botsRoot: path.join(os.tmpdir(), 'my-hub-ssh-optin-bots'),
+    sessionDbPath: path.join(os.tmpdir(), 'my-hub-ssh-optin-session.db'),
+    itemsDbPath: path.join(os.tmpdir(), 'my-hub-ssh-optin-items.sqlite'),
+    remoteIndexReader: async (host) => {
+      sshCalls += 1
+      return {
+        ok: true,
+        fetchedAt: now,
+        origins: {
+          [`s-${host}`]: {
+            origin: 'human_started',
+            updatedAt: now - 10,
+            title: 'Opt-in SSH 会话',
+            state: 'open',
+            bot: 'Alpha',
+            workspaceId: 'folder:alpha'
+          }
+        },
+        botAvatars: { Alpha: 'mascot:A1' },
+        hasNeedsYouItems: true,
+        needsYouItems: []
+      }
+    }
+  })
+
+  const defaultOff = await loader.loadBase({
+    cli,
+    now,
+    remote: { environment: 'PeerA', bots: remoteBots }
+  })
+  assert.equal(defaultOff.sourceMode, 'cli-fallback')
+  assert.equal(sshCalls, 0)
+  assert.deepEqual(defaultOff.warnings, [])
+
+  const offEvenWithHost = await loader.loadBase({
+    cli,
+    now: now + 100,
+    remote: { environment: 'PeerA', bots: remoteBots, sshEnabled: false, sshHost: 'peer-a' }
+  })
+  assert.equal(offEvenWithHost.sourceMode, 'cli-fallback')
+  assert.equal(sshCalls, 0)
+
+  const enabledWithoutHost = await loader.loadBase({
+    cli,
+    now: now + 200,
+    remote: { environment: 'PeerA', bots: remoteBots, sshEnabled: true, sshHost: '' }
+  })
+  assert.equal(enabledWithoutHost.sourceMode, 'cli-fallback')
+  assert.equal(sshCalls, 0)
+  assert.equal(enabledWithoutHost.warnings.some((w) => w.includes('未填写主机名')), true)
+
+  const enabledInvalidHost = await loader.loadBase({
+    cli,
+    now: now + 300,
+    remote: { environment: 'PeerA', bots: remoteBots, sshEnabled: true, sshHost: '-oProxyCommand=id' }
+  })
+  assert.equal(enabledInvalidHost.sourceMode, 'cli-fallback')
+  assert.equal(sshCalls, 0)
+  assert.equal(enabledInvalidHost.warnings.some((w) => w.includes('主机名无效')), true)
+
+  const optedIn = await loader.loadBase({
+    cli,
+    now: now + 400,
+    remote: { environment: 'PeerA', bots: remoteBots, sshEnabled: true, sshHost: 'peer-a' }
+  })
+  assert.equal(optedIn.sourceMode, 'sqlite+cli')
+  assert.equal(sshCalls, 1)
+  assert.deepEqual(
+    optedIn.chats.map((chat) => chat.id),
+    ['s-peer-a']
+  )
+
+  const turnedOff = await loader.loadBase({
+    cli,
+    now: now + 500,
+    remote: { environment: 'PeerA', bots: remoteBots, sshEnabled: false, sshHost: 'peer-a' }
+  })
+  assert.equal(turnedOff.sourceMode, 'cli-fallback')
+  assert.equal(sshCalls, 1)
+  assert.deepEqual(
+    turnedOff.chats.map((chat) => chat.id),
+    ['cli-chat-1', 'cli-chat-2']
   )
 })
 

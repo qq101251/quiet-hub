@@ -103,7 +103,7 @@ export function parseLanConfig(raw: unknown): LanConfig | null {
   if (token.length < LAN_MIN_TOKEN_LENGTH) return null
   if (record.mode === 'server') {
     const bind =
-      typeof record.bind === 'string' && record.bind.trim() ? record.bind.trim() : '0.0.0.0'
+      typeof record.bind === 'string' && record.bind.trim() ? record.bind.trim() : '127.0.0.1'
     if (bind !== 'localhost' && net.isIP(bind) === 0) return null
     const port = typeof record.port === 'number' ? record.port : Number(record.port)
     if (!Number.isInteger(port) || port < 1 || port > 65535) return null

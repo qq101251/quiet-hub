@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "quiet-hub",
   "name": "QuietHub for Orca",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "High-signal sidebar hub for Orca: shows only chats you actually started, filters bot-to-bot and automation noise, keeps pinned chats static and draggable, and surfaces pending Needs you cards. (Simplified Chinese UI)",
   "author": {
     "name": "qq101251"
@@ -64,6 +64,27 @@
         "default": "auto",
         "enum": ["auto", "light", "dark"],
         "enumLabels": ["跟随 Orca（推荐）", "清透亮色", "通透深色"]
+      },
+      {
+        "key": "remoteSshEnabled",
+        "title": "配对模式：启用 SSH 远程只读探测",
+        "description": "默认关闭（使用纯 orca CLI 基础列表模式）。仅在配对模式且填写了下方 SSH 主机名时，才会运行 ssh <host> node - 读取远端只读索引（使用 StrictHostKeyChecking=yes，绝不修改 ~/.ssh/known_hosts，不传消息正文）。",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "remoteSshHost",
+        "title": "配对模式：SSH 远程主机名",
+        "description": "仅在开启「启用 SSH 远程只读探测」后生效。填写已在 ~/.ssh/config 与 ~/.ssh/known_hosts 预信任的主机名或别名（仅允许字母、数字、.、_、-，不能以 - 开头）。",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "windowsTabFocusHelperEnabled",
+        "title": "配对模式：启用 Windows UIA 标签聚焦助手",
+        "description": "默认关闭。仅 Windows 配对客户端生效：开启后将调用系统 csc.exe 本地编译 native/tab-focus-helper.cs（输出到插件隔离缓存目录），并使用 Windows UI Automation 聚焦目标 Orca 标签页（零联网）。关闭后立即停止进程并清理已编译的 .exe。",
+        "type": "boolean",
+        "default": false
       }
     ]
   }

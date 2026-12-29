@@ -244,6 +244,7 @@ function makeFakeTabFocus(script: FakeTabFocusScript = {}): {
   listCalls: number[]
   events: string[]
   disposeCalls: () => number
+  cleanupCalls: () => number
 } {
   const focusCalls: FocusTabRequest[] = []
   const listCalls: number[] = []
@@ -251,6 +252,7 @@ function makeFakeTabFocus(script: FakeTabFocusScript = {}): {
   let focusIndex = 0
   let listIndex = 0
   let disposed = 0
+  let cleanedUp = 0
   const bridge: TabFocusBridgeLike = {
     async listTabs(timeoutMs?: number) {
       listIndex += 1
@@ -282,9 +284,20 @@ function makeFakeTabFocus(script: FakeTabFocusScript = {}): {
     },
     dispose() {
       disposed += 1
+    },
+    async disableAndCleanup() {
+      cleanedUp += 1
+      disposed += 1
     }
   }
-  return { bridge, focusCalls, listCalls, events, disposeCalls: () => disposed }
+  return {
+    bridge,
+    focusCalls,
+    listCalls,
+    events,
+    disposeCalls: () => disposed,
+    cleanupCalls: () => cleanedUp
+  }
 }
 
 function installDeps(options: {
@@ -1101,6 +1114,7 @@ test('paired remote hub.jump invokes the native tab bridge for same-bot side cha
   })
   const host = mockHost({
     storage: {},
+    settings: { windowsTabFocusHelperEnabled: true },
     results: {
       'workspace.readContext': {
         workspaceId: 'folder:alpha-home',
@@ -1147,6 +1161,7 @@ test('paired remote hub.jump focuses the fixed home tab', async () => {
   })
   const host = mockHost({
     storage: {},
+    settings: { windowsTabFocusHelperEnabled: true },
     results: {
       'workspace.readContext': {
         workspaceId: 'folder:alpha-home',
@@ -1193,6 +1208,7 @@ test('paired remote hub.jump waits for the new role tab bar before focusing a cr
   })
   const host = mockHost({
     storage: {},
+    settings: { windowsTabFocusHelperEnabled: true },
     results: {
       'workspace.readContext': {
         workspaceId: 'folder:beta-home',
@@ -1246,6 +1262,7 @@ test('paired remote hub.jump opens the tab without --focus and retries after the
   })
   const host = mockHost({
     storage: {},
+    settings: { windowsTabFocusHelperEnabled: true },
     results: {
       'workspace.readContext': {
         workspaceId: 'folder:alpha-home',
@@ -1293,6 +1310,7 @@ test('paired remote hub.jump settles briefly when tab signatures cannot be read 
   })
   const host = mockHost({
     storage: {},
+    settings: { windowsTabFocusHelperEnabled: true },
     results: {
       'workspace.readContext': {
         workspaceId: 'folder:beta-home',
@@ -1341,6 +1359,7 @@ test('paired remote hub.jump keeps waiting for the new role tab bar when the sig
   })
   const host = mockHost({
     storage: {},
+    settings: { windowsTabFocusHelperEnabled: true },
     results: {
       'workspace.readContext': {
         workspaceId: 'folder:beta-home',
@@ -1388,6 +1407,7 @@ test('paired remote hub.jump focuses the home tab of a freshly synced cross-bot 
   })
   const host = mockHost({
     storage: {},
+    settings: { windowsTabFocusHelperEnabled: true },
     results: {
       'workspace.readContext': {
         workspaceId: 'folder:beta-home',
@@ -1435,6 +1455,7 @@ test('paired remote hub.jump reports duplicate tab names in the success hint', a
   })
   const host = mockHost({
     storage: {},
+    settings: { windowsTabFocusHelperEnabled: true },
     results: {
       'workspace.readContext': {
         workspaceId: 'folder:alpha-home',
@@ -1484,6 +1505,7 @@ test('paired remote hub.jump logs slow native tab focus calls above 800ms and ke
   })
   const host = mockHost({
     storage: {},
+    settings: { windowsTabFocusHelperEnabled: true },
     results: {
       'workspace.readContext': {
         workspaceId: 'folder:alpha-home',
@@ -1570,6 +1592,7 @@ test('paired remote hub.jump cancels stale jump A when B arrives (last-click-win
   })
   const host1 = mockHost({
     storage: {},
+    settings: { windowsTabFocusHelperEnabled: true },
     results: {
       'workspace.readContext': {
         workspaceId: 'folder:alpha-home',
@@ -1649,6 +1672,7 @@ test('paired remote hub.jump cancels stale jump A when B arrives (last-click-win
   })
   const host2 = mockHost({
     storage: {},
+    settings: { windowsTabFocusHelperEnabled: true },
     results: {
       'workspace.readContext': {
         workspaceId: 'folder:other-home',
@@ -1711,6 +1735,7 @@ test('paired remote hub.jump falls back to the clear hint when the tab bridge ca
   })
   const host = mockHost({
     storage: {},
+    settings: { windowsTabFocusHelperEnabled: true },
     results: {
       'workspace.readContext': {
         workspaceId: 'folder:beta-home',
@@ -1750,6 +1775,7 @@ test('paired remote hub.jump treats a missing helper process as unavailable with
   })
   const host = mockHost({
     storage: {},
+    settings: { windowsTabFocusHelperEnabled: true },
     results: {
       'workspace.readContext': {
         workspaceId: 'folder:alpha-home',
@@ -1786,6 +1812,7 @@ test('local hub.jump never touches the native tab bridge', async () => {
   })
   const host = mockHost({
     storage: {},
+    settings: { windowsTabFocusHelperEnabled: true },
     results: { 'workspace.open': { opened: true } }
   })
   const worker = await mountWorker(workerModule, { host })
@@ -2582,4 +2609,250 @@ test('hub.reorderPins persists order across remount, pushes update, and togglePi
   )
 
   await worker.deactivate()
+})
+
+function makeDynamicSettingsOrca(initialSettings: Record<string, unknown> = {}) {
+  const storage = new Map<string, unknown>()
+  const settings = new Map<string, unknown>(Object.entries(initialSettings))
+  const handlers = new Map<string, (input: unknown) => Promise<unknown> | unknown>()
+  const settingListeners: Array<(event: { key: string }) => void> = []
+  const logs: string[] = []
+  const posts: Array<{ event: string; payload?: unknown }> = []
+
+  const orca = {
+    log(message: string) {
+      logs.push(message)
+    },
+    storage: {
+      async get(key: string) {
+        return storage.get(key)
+      },
+      async set(key: string, value: unknown) {
+        storage.set(key, value)
+      }
+    },
+    settings: {
+      async get(key: string) {
+        return settings.get(key)
+      },
+      onDidChange(listener: (event: { key: string }) => void) {
+        settingListeners.push(listener)
+        return () => {
+          const index = settingListeners.indexOf(listener)
+          if (index >= 0) settingListeners.splice(index, 1)
+        }
+      }
+    },
+    panels: {
+      handle(name: string, fn: (input: unknown) => Promise<unknown> | unknown) {
+        handlers.set(name, fn)
+        return () => handlers.delete(name)
+      },
+      post(event: string, payload?: unknown) {
+        posts.push({ event, payload })
+      }
+    },
+    commands: {
+      register() {
+        return () => undefined
+      }
+    },
+    events: {
+      on() {
+        return () => undefined
+      }
+    },
+    host: {
+      async call(method: string) {
+        if (method === 'workspace.readContext') {
+          return {
+            workspaceId: 'folder:alpha-home',
+            branch: 'main',
+            displayName: 'Alpha',
+            terminals: []
+          }
+        }
+        if (method === 'workspace.open') return { opened: true }
+        return undefined
+      }
+    }
+  }
+
+  return {
+    orca,
+    logs,
+    posts,
+    async request(name: string, input?: unknown) {
+      const fn = handlers.get(name)
+      if (!fn) throw new Error(`missing handler ${name}`)
+      return await fn(input)
+    },
+    setSetting(key: string, value: unknown) {
+      settings.set(key, value)
+      for (const listener of [...settingListeners]) {
+        listener({ key })
+      }
+    }
+  }
+}
+
+test('paired remote hub.jump keeps Windows UIA tab helper off by default and cleans up when disabled', async () => {
+  const fixture = pairedTabFocusFixture({ title: 'Human thread' })
+  const fakeOff = makeFakeTabFocus()
+  installDeps({
+    cli: fixture.cli,
+    base: fixture.base,
+    env: { MY_HUB_TARGET_ENV: 'PeerA' },
+    tabFocusBridge: fakeOff.bridge,
+    tabFocusTiming: FAST_TAB_TIMING
+  })
+  const host = mockHost({
+    storage: {},
+    results: {
+      'workspace.readContext': {
+        workspaceId: 'folder:alpha-home',
+        branch: 'main',
+        displayName: 'Alpha',
+        terminals: []
+      },
+      'workspace.open': { opened: true }
+    }
+  })
+  const worker = await mountWorker(workerModule, { host })
+  await worker.request('hub.snapshot', { force: true })
+
+  // Default off: never touches tabFocusBridge even in paired mode
+  const defaultJump = await worker.request('hub.jump', { bot: 'Alpha', chatId: 'chat-done' })
+  assert.deepEqual(defaultJump, {
+    ok: true,
+    message: '已在「Alpha」· 跨机限制请点左侧「Human thread」'
+  })
+  assert.equal(fakeOff.focusCalls.length, 0)
+  assert.equal(fakeOff.listCalls.length, 0)
+  assert.equal(fixture.opened.length, 1)
+  await worker.deactivate()
+
+  // Opt-in enabled -> active -> toggled off -> disableAndCleanup invoked & bridge stops being used
+  const fixture2 = pairedTabFocusFixture({ title: 'Human thread' })
+  const fakeToggle = makeFakeTabFocus()
+  installDeps({
+    cli: fixture2.cli,
+    base: fixture2.base,
+    env: { MY_HUB_TARGET_ENV: 'PeerA' },
+    tabFocusBridge: fakeToggle.bridge,
+    tabFocusTiming: FAST_TAB_TIMING
+  })
+  const dyn = makeDynamicSettingsOrca({ windowsTabFocusHelperEnabled: true })
+  workerModule.default(dyn.orca as never)
+  await dyn.request('hub.snapshot', { force: true })
+
+  const enabledJump = await dyn.request('hub.jump', { bot: 'Alpha', chatId: 'chat-done' })
+  assert.deepEqual(enabledJump, {
+    ok: true,
+    jumped: true,
+    message: '已切到「Human thread」'
+  })
+  assert.equal(fakeToggle.focusCalls.length, 1)
+  assert.equal(fakeToggle.cleanupCalls(), 0)
+
+  dyn.setSetting('windowsTabFocusHelperEnabled', false)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(fakeToggle.cleanupCalls(), 1)
+
+  const disabledJump = await dyn.request('hub.jump', { bot: 'Alpha', chatId: 'chat-done' })
+  assert.deepEqual(disabledJump, {
+    ok: true,
+    message: '已在「Alpha」· 跨机限制请点左侧「Human thread」'
+  })
+  assert.equal(fakeToggle.focusCalls.length, 1)
+  workerModule.deactivate()
+})
+
+test('paired remote SSH probe is opt-in via settings and hot-reloads when toggled off', async () => {
+  const fixture = pairedTabFocusFixture({ title: 'Human thread' })
+  const seenRemoteCalls: Array<{
+    environment?: string
+    sshEnabled?: boolean
+    sshHost?: string
+  }> = []
+  let cacheClears = 0
+  const spyLoader = {
+    loadBase: async (options?: {
+      remote?: { environment: string; sshEnabled?: boolean; sshHost?: string }
+    }) => {
+      seenRemoteCalls.push({
+        environment: options?.remote?.environment,
+        sshEnabled: options?.remote?.sshEnabled,
+        sshHost: options?.remote?.sshHost
+      })
+      return fixture.base
+    },
+    clearRemoteIndexCache: () => {
+      cacheClears += 1
+    }
+  } as unknown as HubDataLoader
+
+  // 1) Default off: passes sshEnabled=false and sshHost=undefined
+  workerModule.__setWorkerDeps({
+    loader: spyLoader,
+    cli: fixture.cli,
+    avatars: {
+      resolveAll: () => ({ Alpha: 'data:image/png;base64,QQ==', Beta: 'data:image/png;base64,Qg==' }),
+      resolveBot: () => null,
+      clear: () => undefined
+    } as never,
+    now: () => NOW,
+    env: { MY_HUB_TARGET_ENV: 'PeerA' },
+    lanConfig: null,
+    tabFocusBridge: null
+  })
+  const hostDefault = mockHost({ storage: {} })
+  const workerDefault = await mountWorker(workerModule, { host: hostDefault })
+  await workerDefault.request('hub.snapshot', { force: true })
+  assert.equal(seenRemoteCalls.length >= 1, true)
+  assert.deepEqual(seenRemoteCalls[seenRemoteCalls.length - 1], {
+    environment: 'PeerA',
+    sshEnabled: false,
+    sshHost: undefined
+  })
+  await workerDefault.deactivate()
+
+  // 2) Opt-in enabled + hot-toggle off clears cache and refreshes with sshEnabled=false
+  seenRemoteCalls.length = 0
+  cacheClears = 0
+  workerModule.__setWorkerDeps({
+    loader: spyLoader,
+    cli: fixture.cli,
+    avatars: {
+      resolveAll: () => ({ Alpha: 'data:image/png;base64,QQ==', Beta: 'data:image/png;base64,Qg==' }),
+      resolveBot: () => null,
+      clear: () => undefined
+    } as never,
+    now: () => NOW,
+    env: { MY_HUB_TARGET_ENV: 'PeerA' },
+    lanConfig: null,
+    tabFocusBridge: null
+  })
+  const dyn = makeDynamicSettingsOrca({
+    remoteSshEnabled: true,
+    remoteSshHost: 'peer-a'
+  })
+  workerModule.default(dyn.orca as never)
+  await dyn.request('hub.snapshot', { force: true })
+  assert.deepEqual(seenRemoteCalls[seenRemoteCalls.length - 1], {
+    environment: 'PeerA',
+    sshEnabled: true,
+    sshHost: 'peer-a'
+  })
+
+  const callsBeforeToggle = seenRemoteCalls.length
+  dyn.setSetting('remoteSshEnabled', false)
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(seenRemoteCalls.length > callsBeforeToggle, true)
+  assert.deepEqual(seenRemoteCalls[seenRemoteCalls.length - 1], {
+    environment: 'PeerA',
+    sshEnabled: false,
+    sshHost: undefined
+  })
+  workerModule.deactivate()
 })

@@ -464,6 +464,13 @@ function errorMessage(error: unknown): string {
   return String(error ?? '未知错误')
 }
 
+export function isValidRemoteSshHost(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const host = value.trim()
+  if (!host || host.startsWith('-')) return false
+  return isValidEnvironmentName(host)
+}
+
 export function buildRemoteSshArgs(
   sshHost: string,
   timeoutMs: number = REMOTE_SSH_TIMEOUT_MS
@@ -478,7 +485,7 @@ export function buildRemoteSshArgs(
     '-o',
     `ConnectTimeout=${connectTimeout}`,
     '-o',
-    'StrictHostKeyChecking=accept-new',
+    'StrictHostKeyChecking=yes',
     sshHost,
     'node',
     '-'
@@ -751,7 +758,7 @@ export async function readRemoteOriginAndAvatarIndex(
 ): Promise<RemoteIndexResult> {
   const host = typeof sshHost === 'string' ? sshHost.trim() : ''
   const now = options.now ?? (() => Date.now())
-  if (!host || !isValidEnvironmentName(host) || host.startsWith('-')) {
+  if (!isValidRemoteSshHost(host)) {
     return {
       ok: false,
       code: 'invalid_host',

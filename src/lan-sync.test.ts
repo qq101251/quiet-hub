@@ -206,6 +206,24 @@ test('rejects public endpoints and invalid LAN config shapes', async () => {
     assert.equal(isAllowedLanEndpoint(endpoint), false, String(endpoint))
   }
 
+  assert.deepEqual(parseLanConfig({ mode: 'server', port: 13495, token: TEST_TOKEN }), {
+    mode: 'server',
+    bind: '127.0.0.1',
+    port: 13495,
+    token: TEST_TOKEN
+  })
+  assert.deepEqual(parseLanConfig({ mode: 'server', bind: '   ', port: 13495, token: TEST_TOKEN }), {
+    mode: 'server',
+    bind: '127.0.0.1',
+    port: 13495,
+    token: TEST_TOKEN
+  })
+  assert.deepEqual(parseLanConfig({ mode: 'server', bind: '100.64.1.2', port: 13495, token: TEST_TOKEN }), {
+    mode: 'server',
+    bind: '100.64.1.2',
+    port: 13495,
+    token: TEST_TOKEN
+  })
   assert.deepEqual(parseLanConfig({ mode: 'server', bind: '0.0.0.0', port: 13495, token: TEST_TOKEN }), {
     mode: 'server',
     bind: '0.0.0.0',

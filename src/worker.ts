@@ -33,6 +33,7 @@ import {
 } from './lan-sync.ts'
 import {
   HubDataLoader,
+  clearRemoteIndexCache,
   computeChatState,
   initialFirstSeenAt,
   isChatUnread,
@@ -43,6 +44,7 @@ import {
 } from './session-db.ts'
 import {
   TabFocusBridge,
+  cleanupCompiledHelpers,
   tabSignature,
   type FocusTabRequest,
   type FocusTabResult,
@@ -426,6 +428,9 @@ class HubRuntime {
   private tabFocusResolved = false
   private tabFocusWarmed = false
   private lanServer: LanIndexServerHandle | null = null
+  private remoteSshEnabled = false
+  private remoteSshHost = ''
+  private windowsTabFocusHelperEnabled = false
 
   private stateLoaded = false
   private loadingState: Promise<void> | null = null
@@ -669,21 +674,52 @@ class HubRuntime {
         return undefined
       }
     }
-    const [rawPrefs, rawFirstSeen, rawPending, rawActive, themeSetting, pollSetting] =
-      await Promise.all([
-        safeGet(STORAGE_KEYS.prefs),
-        safeGet(STORAGE_KEYS.firstSeen),
-        safeGet(STORAGE_KEYS.pending),
-        safeGet(STORAGE_KEYS.activeChatId),
-        safeSetting('themeOverride'),
-        safeSetting('pollIntervalSec')
-      ])
+    const [
+      rawPrefs,
+      rawFirstSeen,
+      rawPending,
+      rawActive,
+      themeSetting,
+      pollSetting,
+      remoteSshEnabledSetting,
+      remoteSshHostSetting,
+      windowsTabFocusSetting
+    ] = await Promise.all([
+      safeGet(STORAGE_KEYS.prefs),
+      safeGet(STORAGE_KEYS.firstSeen),
+      safeGet(STORAGE_KEYS.pending),
+      safeGet(STORAGE_KEYS.activeChatId),
+      safeSetting('themeOverride'),
+      safeSetting('pollIntervalSec'),
+      safeSetting('remoteSshEnabled'),
+      safeSetting('remoteSshHost'),
+      safeSetting('windowsTabFocusHelperEnabled')
+    ])
     const fallbackTheme: ThemeOverride = isThemeOverride(themeSetting) ? themeSetting : 'auto'
     this.prefs = normalizePrefs(rawPrefs, fallbackTheme)
     this.firstSeen = normalizeTimestampRecord(rawFirstSeen)
     this.pending = normalizeTimestampRecord(rawPending)
     this.activeChatId = typeof rawActive === 'string' && rawActive ? rawActive : null
     this.pollSeconds = normalizePollInterval(pollSetting)
+    this.remoteSshEnabled = remoteSshEnabledSetting === true
+    this.remoteSshHost =
+      typeof remoteSshHostSetting === 'string' ? remoteSshHostSetting.trim() : ''
+    this.windowsTabFocusHelperEnabled = windowsTabFocusSetting === true
+    if (
+      !this.windowsTabFocusHelperEnabled &&
+      this.tabFocusOverride === undefined &&
+      process.platform === 'win32'
+    ) {
+      cleanupCompiledHelpers({
+        env: this.env,
+        log: (message) => {
+          try {
+            this.orca.log(message)
+          } catch {
+          }
+        }
+      })
+    }
     this.stateLoaded = true
   }
 
@@ -711,6 +747,32 @@ class HubRuntime {
           this.prefs.themeOverride = value
           await this.persistPrefs()
           await this.emitSnapshotFromCache(false, false)
+        }
+        return
+      }
+      if (key === 'remoteSshEnabled' || key === 'remoteSshHost') {
+        const [enabledValue, hostValue] = await Promise.all([
+          this.orca.settings.get('remoteSshEnabled').catch(() => undefined),
+          this.orca.settings.get('remoteSshHost').catch(() => undefined)
+        ])
+        this.remoteSshEnabled = enabledValue === true
+        this.remoteSshHost = typeof hostValue === 'string' ? hostValue.trim() : ''
+        clearRemoteIndexCache()
+        if (!this.disposed && this.targetEnvironment) {
+          await this.refreshNow(true, false)
+        }
+        return
+      }
+      if (key === 'windowsTabFocusHelperEnabled') {
+        const value = await this.orca.settings
+          .get('windowsTabFocusHelperEnabled')
+          .catch(() => undefined)
+        const nextEnabled = value === true
+        this.windowsTabFocusHelperEnabled = nextEnabled
+        if (!nextEnabled) {
+          await this.disableAndCleanupTabFocusBridge()
+        } else if (!this.disposed && this.targetEnvironment) {
+          this.maybeWarmTabFocusBridge()
         }
       }
     } catch (error) {
@@ -870,6 +932,9 @@ class HubRuntime {
       let base: HubBaseData
       if (detection.environment) {
         const environment = detection.environment
+        const envSshHost =
+          typeof this.env.MY_HUB_SSH_HOST === 'string' ? this.env.MY_HUB_SSH_HOST.trim() : ''
+        const configuredSshHost = this.remoteSshHost || envSshHost
         base = await this.loader.loadBase({
           cli: this.cli,
           pendingAnswered: { ...this.pending },
@@ -878,7 +943,8 @@ class HubRuntime {
           remote: {
             environment,
             bots: detection.bots,
-            sshHost: this.env.MY_HUB_SSH_HOST
+            sshEnabled: this.remoteSshEnabled,
+            sshHost: this.remoteSshEnabled ? configuredSshHost : undefined
           }
         })
         const index = await this.refreshWorktreeIndex(environment, false)
@@ -1357,6 +1423,7 @@ class HubRuntime {
   }
 
   private resolveTabFocusBridge(): TabFocusBridgeLike | null {
+    if (!this.windowsTabFocusHelperEnabled) return null
     if (this.tabFocusResolved) return this.tabFocusBridge
     this.tabFocusResolved = true
     if (this.tabFocusOverride !== undefined) {
@@ -1379,7 +1446,40 @@ class HubRuntime {
     return this.tabFocusBridge
   }
 
+  private async disableAndCleanupTabFocusBridge(): Promise<void> {
+    const bridge = this.tabFocusBridge
+    this.tabFocusBridge = null
+    this.tabFocusResolved = false
+    this.tabFocusWarmed = false
+    if (bridge) {
+      try {
+        if (typeof bridge.disableAndCleanup === 'function') {
+          await bridge.disableAndCleanup()
+        } else {
+          bridge.dispose()
+        }
+      } catch (error) {
+        try {
+          this.orca.log(`my-hub tab helper disable failed: ${errorText(error)}`)
+        } catch {
+        }
+      }
+    }
+    if (this.tabFocusOverride === undefined && process.platform === 'win32') {
+      cleanupCompiledHelpers({
+        env: this.env,
+        log: (message) => {
+          try {
+            this.orca.log(message)
+          } catch {
+          }
+        }
+      })
+    }
+  }
+
   private maybeWarmTabFocusBridge(): void {
+    if (!this.windowsTabFocusHelperEnabled) return
     if (this.disposed || this.tabFocusWarmed) return
     if (this.tabFocusOverride !== undefined) return
     if (process.platform !== 'win32') return
